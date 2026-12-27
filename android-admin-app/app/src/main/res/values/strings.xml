@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">KGK Admin Absensi</string>
+    <string name="app_name">Absensi</string>
     <string name="copyright_footer">© Copyright Karya Gemilang Konsultan. Created By Windu Winata</string>
     <string name="battery_status_label">Monitor Aktif · GPS On-Demand</string>
 </resources>
