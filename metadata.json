@@ -1,0 +1,6 @@
+{
+  "name": "GeoPresensi",
+  "description": "Aplikasi absensi GPS dan geofencing karyawan real-time dengan laporan keterlambatan, dashboard manajemen, notifikasi shift, dan penggajian otomatis.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

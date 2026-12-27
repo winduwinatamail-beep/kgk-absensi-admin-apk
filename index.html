@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <title>Aplikasi Absensi Gemilang Karya Konsultan — Absensi GPS, Geofencing &amp; Penggajian Real-Time</title>
+    <meta name="description" content="Aplikasi absensi GPS dan geofencing karyawan real-time dengan laporan keterlambatan, dashboard manajemen, notifikasi shift, dan penggajian otomatis." />
+    <meta property="og:title" content="Aplikasi Absensi Gemilang Karya Konsultan — Absensi GPS, Geofencing &amp; Penggajian Real-Time" />
+    <meta property="og:description" content="Aplikasi absensi GPS dan geofencing karyawan real-time dengan laporan keterlambatan, dashboard manajemen, notifikasi shift, dan penggajian otomatis." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Aplikasi Absensi Gemilang Karya Konsultan" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-slate-950 text-slate-900 antialiased">
+    <div id="gkk-boot-splash" style="position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;background:linear-gradient(135deg,#020617 0%,#0f172a 50%,#083344 100%);color:#ffffff;font-family:'DM Sans',system-ui,-apple-system,sans-serif;">
+      <div style="width:100%;max-width:320px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:24px;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:12px;">
+          <div style="width:84px;height:84px;border-radius:16px;background:#ffffff;padding:10px;box-shadow:0 20px 50px rgba(8,51,68,0.65);display:flex;align-items:center;justify-content:center;">
+            <img src="/pwa-192x192.png" alt="Logo Gemilang Karya Konsultan" style="width:100%;height:100%;object-fit:contain;border-radius:10px;" />
+          </div>
+          <div>
+            <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em;color:#ffffff;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;">Gemilang Karya Konsultan</div>
+            <div style="font-size:12px;color:rgba(165,243,252,0.88);margin-top:4px;">Sistem Absensi GPS &amp; Penggajian</div>
+          </div>
+        </div>
+        <div style="width:100%;">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;">
+            <span id="gkk-boot-label" style="font-size:12px;color:#cbd5e1;">Menyiapkan sistem absensi...</span>
+            <span id="gkk-boot-pct" style="font-size:24px;font-weight:700;font-family:'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;color:#67e8f9;line-height:1;">0%</span>
+          </div>
+          <div style="width:100%;height:10px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;">
+            <div id="gkk-boot-bar" style="height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#22d3ee,#2dd4bf,#34d399);transition:width 120ms ease-out;"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;font-family:'JetBrains Mono',ui-monospace,monospace;margin-top:6px;">
+            <span>0%</span><span>50%</span><span>100%</span>
+          </div>
+        </div>
+      </div>
+      <div style="position:absolute;bottom:24px;font-size:11px;color:rgba(148,163,184,0.9);">Gemilang Karya Konsultan</div>
+    </div>
+    <script>
+      (function () {
+        var pct = 0;
+        window.__gkkBootPercent = 0;
+        var bar = document.getElementById('gkk-boot-bar');
+        var label = document.getElementById('gkk-boot-pct');
+        var stage = document.getElementById('gkk-boot-label');
+        window.__gkkBootTimer = window.setInterval(function () {
+          if (pct >= 72) return;
+          pct = Math.min(72, pct + (pct < 30 ? 5 : pct < 55 ? 3 : 2));
+          window.__gkkBootPercent = pct;
+          if (bar) bar.style.width = pct + '%';
+          if (label) label.textContent = pct + '%';
+          if (stage && pct >= 25) stage.textContent = 'Memuat modul aplikasi & peta...';
+        }, 90);
+      })();
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

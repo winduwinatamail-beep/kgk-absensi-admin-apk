@@ -1,0 +1,834 @@
+{
+  "entities": {
+    "CompanySettings": {
+      "title": "CompanySettings",
+      "description": "Konfigurasi jam masuk, jam pulang, toleransi keterlambatan, tarif potongan, dan titik geofence kantor di Google Maps.",
+      "type": "object",
+      "properties": {
+        "officeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama kantor utama"
+        },
+        "officeAddress": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Alamat lengkap kantor"
+        },
+        "officeLat": {
+          "type": "number",
+          "description": "Latitude pusat geofence kantor"
+        },
+        "officeLng": {
+          "type": "number",
+          "description": "Longitude pusat geofence kantor"
+        },
+        "geofenceRadiusMeters": {
+          "type": "number",
+          "description": "Radius geofence dalam meter"
+        },
+        "workStartTime": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "maxLength": 5,
+          "description": "Jam masuk kerja format HH:MM"
+        },
+        "workEndTime": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "maxLength": 5,
+          "description": "Jam pulang kerja format HH:MM"
+        },
+        "lateToleranceMinutes": {
+          "type": "number",
+          "description": "Toleransi keterlambatan dalam menit sebelum terhitung terlambat"
+        },
+        "lateDeductionPerMinute": {
+          "type": "number",
+          "description": "Potongan gaji per menit keterlambatan setelah melewati toleransi"
+        },
+        "overtimeRatePerHour": {
+          "type": "number",
+          "description": "Tarif lembur per jam"
+        },
+        "reminderMinutesBefore": {
+          "type": "number",
+          "description": "Jeda pengingat shift harian sebelum jam masuk/pulang"
+        },
+        "pushReminderEnabled": {
+          "type": "boolean",
+          "description": "Status aktif pengingat shift"
+        },
+        "firewallEnabled": {
+          "type": "boolean",
+          "description": "Status aktif Firewall Anti-Fake GPS"
+        },
+        "firewallMaxAccuracyMeters": {
+          "type": "number",
+          "description": "Batas akurasi GPS maksimal dalam meter"
+        },
+        "firewallBlockMockSignals": {
+          "type": "boolean",
+          "description": "Blokir sinyal mock GPS, ekstensi spoofing, dan browser otomasi"
+        },
+        "firewallBlockTeleport": {
+          "type": "boolean",
+          "description": "Blokir perpindahan koordinat ekstrem atau teleportasi"
+        },
+        "firewallBlockTimeTamper": {
+          "type": "boolean",
+          "description": "Blokir manipulasi jam perangkat yang menyimpang dari server"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "officeName",
+        "officeAddress",
+        "officeLat",
+        "officeLng",
+        "geofenceRadiusMeters",
+        "workStartTime",
+        "workEndTime",
+        "lateToleranceMinutes",
+        "lateDeductionPerMinute",
+        "overtimeRatePerHour",
+        "reminderMinutesBefore",
+        "pushReminderEnabled",
+        "firewallEnabled",
+        "firewallMaxAccuracyMeters",
+        "firewallBlockMockSignals",
+        "firewallBlockTeleport",
+        "firewallBlockTimeTamper",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna yang terautentikasi beserta role dan hak akses geofence.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "management", "office", "field", "general_manager"]
+        },
+        "bypassGeofence": {
+          "type": "boolean"
+        },
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "bypassGeofence",
+        "employeeId",
+        "department",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Master data karyawan, tipe akses (kantor/lapangan), dan komponen gaji.",
+      "type": "object",
+      "properties": {
+        "employeeCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "position": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "roleType": {
+          "type": "string",
+          "enum": ["admin", "management", "office", "field", "general_manager"]
+        },
+        "bypassGeofence": {
+          "type": "boolean"
+        },
+        "baseSalary": {
+          "type": "number"
+        },
+        "allowance": {
+          "type": "number"
+        },
+        "annualLeaveQuota": {
+          "type": "number",
+          "description": "Jatah cuti tahunan dalam hari (default 12)"
+        },
+        "linkedUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "employeeCode",
+        "name",
+        "email",
+        "department",
+        "position",
+        "roleType",
+        "bypassGeofence",
+        "baseSalary",
+        "allowance",
+        "linkedUid",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Catatan absensi masuk dan pulang karyawan berbasis GPS, geofence, dan penghitungan keterlambatan.",
+      "type": "object",
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "roleType": {
+          "type": "string",
+          "enum": ["admin", "management", "office", "field", "general_manager"]
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "clockInTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "clockInTimestampMs": {
+          "type": "number"
+        },
+        "clockOutTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "clockOutTimestampMs": {
+          "type": "number"
+        },
+        "clockInLat": {
+          "type": "number"
+        },
+        "clockInLng": {
+          "type": "number"
+        },
+        "clockInAccuracyMeters": {
+          "type": "number"
+        },
+        "clockInDistanceMeters": {
+          "type": "number"
+        },
+        "insideGeofence": {
+          "type": "boolean"
+        },
+        "isFieldBypass": {
+          "type": "boolean"
+        },
+        "fieldNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "clockOutLat": {
+          "type": "number"
+        },
+        "clockOutLng": {
+          "type": "number"
+        },
+        "clockOutDistanceMeters": {
+          "type": "number"
+        },
+        "lateMinutes": {
+          "type": "number"
+        },
+        "earlyLeaveMinutes": {
+          "type": "number"
+        },
+        "workDurationMinutes": {
+          "type": "number"
+        },
+        "overtimeMinutes": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["on_time", "late", "field_duty"]
+        },
+        "hrRemark": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "waiveLateDeduction": {
+          "type": "boolean"
+        },
+        "firewallStatus": {
+          "type": "string",
+          "enum": ["verified", "flagged"]
+        },
+        "firewallRiskScore": {
+          "type": "number"
+        },
+        "firewallSummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "deviceSignature": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "clockInAddress": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Alamat geo-tagging saat Clock-In"
+        },
+        "clockOutAddress": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Alamat geo-tagging saat Clock-Out"
+        },
+        "syncStatus": {
+          "type": "string",
+          "enum": ["online", "offline_synced"],
+          "description": "Penanda apakah data dikirim real-time atau disinkronkan dari mode offline"
+        },
+        "clientRecordedAtMs": {
+          "type": "number",
+          "description": "Timestamp perangkat saat absen dicatat (penting untuk audit mode offline)"
+        },
+        "syncedAtMs": {
+          "type": "number",
+          "description": "Timestamp saat data offline disinkronkan ke server"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "employeeId",
+        "employeeUid",
+        "employeeName",
+        "department",
+        "roleType",
+        "date",
+        "clockInTime",
+        "clockInTimestampMs",
+        "clockOutTime",
+        "clockOutTimestampMs",
+        "clockInLat",
+        "clockInLng",
+        "clockInAccuracyMeters",
+        "clockInDistanceMeters",
+        "insideGeofence",
+        "isFieldBypass",
+        "fieldNote",
+        "clockOutLat",
+        "clockOutLng",
+        "clockOutDistanceMeters",
+        "lateMinutes",
+        "earlyLeaveMinutes",
+        "workDurationMinutes",
+        "overtimeMinutes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PayrollRecord": {
+      "title": "PayrollRecord",
+      "description": "Rekap penggajian otomatis per karyawan untuk rentang tanggal periode tertentu.",
+      "type": "object",
+      "properties": {
+        "periodStart": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "periodEnd": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "periodLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "roleType": {
+          "type": "string",
+          "enum": ["admin", "management", "office", "field", "general_manager"]
+        },
+        "presentDays": {
+          "type": "number"
+        },
+        "lateDays": {
+          "type": "number"
+        },
+        "totalLateMinutes": {
+          "type": "number"
+        },
+        "totalOvertimeMinutes": {
+          "type": "number"
+        },
+        "baseSalary": {
+          "type": "number"
+        },
+        "allowance": {
+          "type": "number"
+        },
+        "lateDeduction": {
+          "type": "number"
+        },
+        "overtimePay": {
+          "type": "number"
+        },
+        "netSalary": {
+          "type": "number"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["draft", "approved", "paid"]
+        },
+        "generatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "periodStart",
+        "periodEnd",
+        "periodLabel",
+        "employeeId",
+        "employeeUid",
+        "employeeName",
+        "department",
+        "roleType",
+        "presentDays",
+        "lateDays",
+        "totalLateMinutes",
+        "totalOvertimeMinutes",
+        "baseSalary",
+        "allowance",
+        "lateDeduction",
+        "overtimePay",
+        "netSalary",
+        "paymentStatus",
+        "generatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SecurityAlert": {
+      "title": "SecurityAlert",
+      "description": "Catatan pelanggaran atau peringatan dari Firewall Anti-Fake GPS dan anti-manipulasi waktu/perangkat.",
+      "type": "object",
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["clock_in", "clock_out", "precheck", "unauthorized_access", "integrity_alert"]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["blocked", "warning"]
+        },
+        "riskScore": {
+          "type": "number"
+        },
+        "reasonCodes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "reasonSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "accuracyMeters": {
+          "type": "number"
+        },
+        "distanceMeters": {
+          "type": "number"
+        },
+        "deviceSignature": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "clientTimestampMs": {
+          "type": "number"
+        },
+        "serverOffsetMs": {
+          "type": "number"
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "employeeId",
+        "employeeUid",
+        "employeeName",
+        "department",
+        "actionType",
+        "severity",
+        "riskScore",
+        "reasonCodes",
+        "reasonSummary",
+        "lat",
+        "lng",
+        "accuracyMeters",
+        "distanceMeters",
+        "deviceSignature",
+        "clientTimestampMs",
+        "serverOffsetMs",
+        "resolved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Pengajuan atau catatan HRD untuk sakit (dengan/tanpa surat dokter), izin, cuti, dan keterangan masuk khusus.",
+      "type": "object",
+      "properties": {
+        "employeeId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "leaveType": {
+          "type": "string",
+          "enum": ["sick", "leave", "permission", "present_note"]
+        },
+        "startDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "endDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "effectiveDays": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "doctorNoteImage": {
+          "type": "string",
+          "maxLength": 250000
+        },
+        "hasDoctorNote": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "deductLeaveQuota": {
+          "type": "boolean"
+        },
+        "waiveLateDeduction": {
+          "type": "boolean"
+        },
+        "deductSalary": {
+          "type": "boolean"
+        },
+        "hrNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "employeeId",
+        "employeeUid",
+        "employeeName",
+        "department",
+        "leaveType",
+        "startDate",
+        "endDate",
+        "effectiveDays",
+        "reason",
+        "doctorNoteImage",
+        "hasDoctorNote",
+        "status",
+        "deductLeaveQuota",
+        "waiveLateDeduction",
+        "deductSalary",
+        "hrNote",
+        "reviewedBy",
+        "reviewedByName",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompanyHoliday": {
+      "title": "CompanyHoliday",
+      "description": "Daftar Libur Nasional dan Cuti Bersama yang tidak memotong jatah cuti tahunan karyawan.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "holidayType": {
+          "type": "string",
+          "enum": ["national_holiday", "collective_leave"]
+        },
+        "deductLeaveQuota": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "date",
+        "title",
+        "holidayType",
+        "deductLeaveQuota",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CompanySettings" },
+      "description": "Pengaturan perusahaan termasuk titik geofence, jam shift, dan kebijakan Firewall GPS."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna login dan role akses."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Daftar karyawan beserta flag karyawan lapangan dan gaji."
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Log absensi harian In/Out dengan data GPS, verifikasi firewall, dan keterlambatan."
+    },
+    "/payroll/{payrollId}": {
+      "schema": { "$ref": "#/entities/PayrollRecord" },
+      "description": "Rekap slip penggajian otomatis per periode."
+    },
+    "/security_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SecurityAlert" },
+      "description": "Log insiden dan peringatan dari Firewall Anti-Fake GPS."
+    },
+    "/leave_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Pengajuan sakit, izin, cuti, dan keterangan masuk khusus beserta persetujuan HRD."
+    },
+    "/company_holidays/{holidayId}": {
+      "schema": { "$ref": "#/entities/CompanyHoliday" },
+      "description": "Kalender Libur Nasional dan Cuti Bersama perusahaan."
+    }
+  }
+}

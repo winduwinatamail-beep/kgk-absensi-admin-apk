@@ -1,0 +1,8 @@
+<resources>
+    <color name="brand_dark">#0F172A</color>
+    <color name="brand_cyan">#0891B2</color>
+    <color name="alert_red">#DC2626</color>
+    <color name="surface_bg">#F1F5F9</color>
+    <color name="white">#FFFFFF</color>
+    <color name="text_muted">#475569</color>
+</resources>

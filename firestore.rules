@@ -1,0 +1,762 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'winduwinatamail@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isManagement() {
+      return isAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'management'
+      );
+    }
+
+    function checkActiveEmployeeData(emp) {
+      return 'status' in emp && emp.status == 'active' && (
+        ('linkedUid' in emp && emp.linkedUid is string && emp.linkedUid == request.auth.uid) ||
+        (
+          'email' in emp &&
+          emp.email is string &&
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          emp.email.lower() == request.auth.token.email.lower()
+        )
+      );
+    }
+
+    function hasActiveEmployeeRecord(empId) {
+      return isValidId(empId) &&
+        exists(/databases/$(database)/documents/employees/$(empId)) &&
+        checkActiveEmployeeData(get(/databases/$(database)/documents/employees/$(empId)).data);
+    }
+
+    function checkEmployeeAttendanceCreate(data, emp) {
+      return checkActiveEmployeeData(emp) && (
+        (
+          data.isFieldBypass == false &&
+          data.insideGeofence == true
+        ) || (
+          data.isFieldBypass == true &&
+          (
+            ('bypassGeofence' in emp && emp.bypassGeofence == true) ||
+            ('roleType' in emp && emp.roleType == 'field') ||
+            (
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              'bypassGeofence' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.bypassGeofence == true
+            )
+          )
+        )
+      );
+    }
+
+    function passesEmployeeCreateGate(data) {
+      return isValidId(data.employeeId) &&
+        exists(/databases/$(database)/documents/employees/$(data.employeeId)) &&
+        checkEmployeeAttendanceCreate(
+          data,
+          get(/databases/$(database)/documents/employees/$(data.employeeId)).data
+        );
+    }
+
+    function matchesEmployeeProfileSync(userData, emp) {
+      return 'status' in emp && emp.status == 'active' &&
+        (
+          ('linkedUid' in emp && emp.linkedUid is string && emp.linkedUid == request.auth.uid) ||
+          (
+            'email' in emp &&
+            emp.email is string &&
+            'email' in request.auth.token &&
+            request.auth.token.email is string &&
+            emp.email.lower() == request.auth.token.email.lower()
+          )
+        ) &&
+        userData.uid == request.auth.uid &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        'email' in userData && userData.email is string &&
+        userData.email.lower() == request.auth.token.email.lower() &&
+        'roleType' in emp &&
+        'department' in emp &&
+        userData.role == emp.roleType &&
+        userData.bypassGeofence == (
+          ('roleType' in emp && emp.roleType == 'field') ||
+          ('bypassGeofence' in emp && emp.bypassGeofence == true)
+        ) &&
+        userData.department == emp.department;
+    }
+
+    function canOwnerSyncProfileFromEmployee(userData) {
+      return isValidId(userData.employeeId) &&
+        exists(/databases/$(database)/documents/employees/$(userData.employeeId)) &&
+        matchesEmployeeProfileSync(
+          userData,
+          get(/databases/$(database)/documents/employees/$(userData.employeeId)).data
+        );
+    }
+
+    function checkGeoBoundingBox(lat, lng, distMeters, cfg) {
+      return !('geofenceRadiusMeters' in cfg) ||
+        !('officeLat' in cfg) ||
+        !('officeLng' in cfg) ||
+        !(cfg.geofenceRadiusMeters is number) ||
+        !(cfg.officeLat is number) ||
+        !(cfg.officeLng is number) || (
+          distMeters <= cfg.geofenceRadiusMeters &&
+          (lat - cfg.officeLat) <= 0.05 &&
+          (cfg.officeLat - lat) <= 0.05 &&
+          (lng - cfg.officeLng) <= 0.05 &&
+          (cfg.officeLng - lng) <= 0.05
+        );
+    }
+
+    function hasEmployeeBypassPermission() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'bypassGeofence' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.bypassGeofence == true;
+    }
+
+    function checkCreateAttendanceAgainstSettings(data, cfg) {
+      return (
+        ('firewallEnabled' in cfg && cfg.firewallEnabled == false) ||
+        (
+          data.clockInAccuracyMeters > 0 &&
+          (
+            !('firewallMaxAccuracyMeters' in cfg) ||
+            !(cfg.firewallMaxAccuracyMeters is number) ||
+            data.clockInAccuracyMeters <= cfg.firewallMaxAccuracyMeters
+          )
+        )
+      ) && (
+        data.isFieldBypass == true ||
+        checkGeoBoundingBox(data.clockInLat, data.clockInLng, data.clockInDistanceMeters, cfg)
+      );
+    }
+
+    function passesCreateAttendanceSettings(data) {
+      return !exists(/databases/$(database)/documents/settings/company) ||
+        checkCreateAttendanceAgainstSettings(
+          data,
+          get(/databases/$(database)/documents/settings/company).data
+        );
+    }
+
+    function checkUpdateAttendanceAgainstSettings(data, prev, cfg) {
+      return prev.isFieldBypass == true ||
+        hasEmployeeBypassPermission() ||
+        checkGeoBoundingBox(data.clockOutLat, data.clockOutLng, data.clockOutDistanceMeters, cfg);
+    }
+
+    function passesUpdateAttendanceSettings(data, prev) {
+      return !exists(/databases/$(database)/documents/settings/company) ||
+        checkUpdateAttendanceAgainstSettings(
+          data,
+          prev,
+          get(/databases/$(database)/documents/settings/company).data
+        );
+    }
+
+    // Entity Validation Blueprints
+    function isValidCompanySettings(data) {
+      return data.keys().hasAll([
+          'officeName', 'officeAddress', 'officeLat', 'officeLng',
+          'geofenceRadiusMeters', 'workStartTime', 'workEndTime',
+          'lateToleranceMinutes', 'lateDeductionPerMinute', 'overtimeRatePerHour',
+          'reminderMinutesBefore', 'pushReminderEnabled',
+          'firewallEnabled', 'firewallMaxAccuracyMeters', 'firewallBlockMockSignals',
+          'firewallBlockTeleport', 'firewallBlockTimeTamper',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'officeName', 'officeAddress', 'officeLat', 'officeLng',
+          'geofenceRadiusMeters', 'workStartTime', 'workEndTime',
+          'lateToleranceMinutes', 'lateDeductionPerMinute', 'overtimeRatePerHour',
+          'reminderMinutesBefore', 'pushReminderEnabled',
+          'firewallEnabled', 'firewallMaxAccuracyMeters', 'firewallBlockMockSignals',
+          'firewallBlockTeleport', 'firewallBlockTimeTamper',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.officeName is string && data.officeName.size() >= 1 && data.officeName.size() <= 120 &&
+        data.officeAddress is string && data.officeAddress.size() <= 300 &&
+        data.officeLat is number && data.officeLat >= -90 && data.officeLat <= 90 &&
+        data.officeLng is number && data.officeLng >= -180 && data.officeLng <= 180 &&
+        data.geofenceRadiusMeters is number && data.geofenceRadiusMeters >= 20 && data.geofenceRadiusMeters <= 5000 &&
+        data.workStartTime is string && data.workStartTime.size() == 5 && data.workStartTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$') &&
+        data.workEndTime is string && data.workEndTime.size() == 5 && data.workEndTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$') &&
+        data.lateToleranceMinutes is number && data.lateToleranceMinutes >= 0 && data.lateToleranceMinutes <= 180 &&
+        data.lateDeductionPerMinute is number && data.lateDeductionPerMinute >= 0 && data.lateDeductionPerMinute <= 1000000 &&
+        data.overtimeRatePerHour is number && data.overtimeRatePerHour >= 0 && data.overtimeRatePerHour <= 5000000 &&
+        data.reminderMinutesBefore is number && data.reminderMinutesBefore >= 0 && data.reminderMinutesBefore <= 120 &&
+        data.pushReminderEnabled is bool &&
+        data.firewallEnabled is bool &&
+        data.firewallMaxAccuracyMeters is number && data.firewallMaxAccuracyMeters >= 20 && data.firewallMaxAccuracyMeters <= 1000 &&
+        data.firewallBlockMockSignals is bool &&
+        data.firewallBlockTeleport is bool &&
+        data.firewallBlockTimeTamper is bool &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'bypassGeofence',
+          'employeeId', 'department', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'bypassGeofence',
+          'employeeId', 'department', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['admin', 'management', 'office', 'field', 'general_manager'] &&
+        data.bypassGeofence is bool &&
+        data.employeeId is string && data.employeeId.size() <= 128 &&
+        data.department is string && data.department.size() <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll([
+          'employeeCode', 'name', 'email', 'department', 'position',
+          'roleType', 'bypassGeofence', 'baseSalary', 'allowance',
+          'linkedUid', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'employeeCode', 'name', 'email', 'department', 'position',
+          'roleType', 'bypassGeofence', 'baseSalary', 'allowance',
+          'annualLeaveQuota', 'linkedUid', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 32 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 100 &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 100 &&
+        data.roleType in ['admin', 'management', 'office', 'field', 'general_manager'] &&
+        data.bypassGeofence is bool &&
+        data.baseSalary is number && data.baseSalary >= 0 && data.baseSalary <= 1000000000 &&
+        data.allowance is number && data.allowance >= 0 && data.allowance <= 1000000000 &&
+        (!('annualLeaveQuota' in data) || (data.annualLeaveQuota is number && data.annualLeaveQuota >= 0 && data.annualLeaveQuota <= 365)) &&
+        data.linkedUid is string && data.linkedUid.size() <= 128 &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll([
+          'employeeId', 'employeeUid', 'employeeName', 'department', 'roleType',
+          'date', 'clockInTime', 'clockInTimestampMs', 'clockOutTime', 'clockOutTimestampMs',
+          'clockInLat', 'clockInLng', 'clockInAccuracyMeters', 'clockInDistanceMeters',
+          'insideGeofence', 'isFieldBypass', 'fieldNote',
+          'clockOutLat', 'clockOutLng', 'clockOutDistanceMeters',
+          'lateMinutes', 'earlyLeaveMinutes', 'workDurationMinutes', 'overtimeMinutes',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'employeeId', 'employeeUid', 'employeeName', 'department', 'roleType',
+          'date', 'clockInTime', 'clockInTimestampMs', 'clockOutTime', 'clockOutTimestampMs',
+          'clockInLat', 'clockInLng', 'clockInAccuracyMeters', 'clockInDistanceMeters',
+          'insideGeofence', 'isFieldBypass', 'fieldNote',
+          'clockOutLat', 'clockOutLng', 'clockOutDistanceMeters',
+          'lateMinutes', 'earlyLeaveMinutes', 'workDurationMinutes', 'overtimeMinutes',
+          'status', 'hrRemark', 'waiveLateDeduction',
+          'firewallStatus', 'firewallRiskScore', 'firewallSummary', 'deviceSignature',
+          'clockInAddress', 'clockOutAddress', 'syncStatus', 'clientRecordedAtMs', 'syncedAtMs',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.employeeId) &&
+        isValidId(data.employeeUid) &&
+        data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+        data.department is string && data.department.size() <= 100 &&
+        data.roleType in ['admin', 'management', 'office', 'field', 'general_manager'] &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.clockInTime is string && data.clockInTime.size() >= 4 && data.clockInTime.size() <= 16 &&
+        data.clockInTimestampMs is number && data.clockInTimestampMs > 0 &&
+        data.clockOutTime is string && data.clockOutTime.size() <= 16 &&
+        data.clockOutTimestampMs is number && data.clockOutTimestampMs >= 0 &&
+        data.clockInLat is number && data.clockInLat >= -90 && data.clockInLat <= 90 &&
+        data.clockInLng is number && data.clockInLng >= -180 && data.clockInLng <= 180 &&
+        data.clockInAccuracyMeters is number && data.clockInAccuracyMeters >= 0 &&
+        data.clockInDistanceMeters is number && data.clockInDistanceMeters >= 0 &&
+        data.insideGeofence is bool &&
+        data.isFieldBypass is bool &&
+        data.fieldNote is string && data.fieldNote.size() <= 300 &&
+        data.clockOutLat is number && data.clockOutLat >= -90 && data.clockOutLat <= 90 &&
+        data.clockOutLng is number && data.clockOutLng >= -180 && data.clockOutLng <= 180 &&
+        data.clockOutDistanceMeters is number && data.clockOutDistanceMeters >= 0 &&
+        data.lateMinutes is number && data.lateMinutes >= 0 && data.lateMinutes <= 1440 &&
+        data.earlyLeaveMinutes is number && data.earlyLeaveMinutes >= 0 && data.earlyLeaveMinutes <= 1440 &&
+        data.workDurationMinutes is number && data.workDurationMinutes >= 0 && data.workDurationMinutes <= 1440 &&
+        data.overtimeMinutes is number && data.overtimeMinutes >= 0 && data.overtimeMinutes <= 1440 &&
+        data.status in ['on_time', 'late', 'field_duty'] &&
+        (!('hrRemark' in data) || (data.hrRemark is string && data.hrRemark.size() <= 300)) &&
+        (!('waiveLateDeduction' in data) || (data.waiveLateDeduction is bool)) &&
+        (!('firewallStatus' in data) || (data.firewallStatus in ['verified', 'flagged'])) &&
+        (!('firewallRiskScore' in data) || (data.firewallRiskScore is number && data.firewallRiskScore >= 0 && data.firewallRiskScore <= 100)) &&
+        (!('firewallSummary' in data) || (data.firewallSummary is string && data.firewallSummary.size() <= 500)) &&
+        (!('deviceSignature' in data) || (data.deviceSignature is string && data.deviceSignature.size() <= 128)) &&
+        (!('clockInAddress' in data) || (data.clockInAddress is string && data.clockInAddress.size() <= 300)) &&
+        (!('clockOutAddress' in data) || (data.clockOutAddress is string && data.clockOutAddress.size() <= 300)) &&
+        (!('syncStatus' in data) || (data.syncStatus in ['online', 'offline_synced'])) &&
+        (!('clientRecordedAtMs' in data) || (data.clientRecordedAtMs is number && data.clientRecordedAtMs >= 0)) &&
+        (!('syncedAtMs' in data) || (data.syncedAtMs is number && data.syncedAtMs >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayrollRecord(data) {
+      return data.keys().hasAll([
+          'periodStart', 'periodEnd', 'periodLabel', 'employeeId', 'employeeUid',
+          'employeeName', 'department', 'roleType', 'presentDays', 'lateDays',
+          'totalLateMinutes', 'totalOvertimeMinutes', 'baseSalary', 'allowance',
+          'lateDeduction', 'overtimePay', 'netSalary', 'paymentStatus',
+          'generatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'periodStart', 'periodEnd', 'periodLabel', 'employeeId', 'employeeUid',
+          'employeeName', 'department', 'roleType', 'presentDays', 'lateDays',
+          'totalLateMinutes', 'totalOvertimeMinutes', 'baseSalary', 'allowance',
+          'lateDeduction', 'overtimePay', 'netSalary', 'paymentStatus',
+          'generatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.periodStart is string && data.periodStart.size() == 10 && data.periodStart.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.periodEnd is string && data.periodEnd.size() == 10 && data.periodEnd.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 80 &&
+        isValidId(data.employeeId) &&
+        data.employeeUid is string && data.employeeUid.size() <= 128 &&
+        data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+        data.department is string && data.department.size() <= 100 &&
+        data.roleType in ['admin', 'management', 'office', 'field', 'general_manager'] &&
+        data.presentDays is number && data.presentDays >= 0 &&
+        data.lateDays is number && data.lateDays >= 0 &&
+        data.totalLateMinutes is number && data.totalLateMinutes >= 0 &&
+        data.totalOvertimeMinutes is number && data.totalOvertimeMinutes >= 0 &&
+        data.baseSalary is number && data.baseSalary >= 0 &&
+        data.allowance is number && data.allowance >= 0 &&
+        data.lateDeduction is number && data.lateDeduction >= 0 &&
+        data.overtimePay is number && data.overtimePay >= 0 &&
+        data.netSalary is number && data.netSalary >= 0 &&
+        data.paymentStatus in ['draft', 'approved', 'paid'] &&
+        isValidId(data.generatedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityAlert(data) {
+      return data.keys().hasAll([
+          'employeeId', 'employeeUid', 'employeeName', 'department',
+          'actionType', 'severity', 'riskScore', 'reasonCodes', 'reasonSummary',
+          'lat', 'lng', 'accuracyMeters', 'distanceMeters',
+          'deviceSignature', 'clientTimestampMs', 'serverOffsetMs', 'resolved',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'employeeId', 'employeeUid', 'employeeName', 'department',
+          'actionType', 'severity', 'riskScore', 'reasonCodes', 'reasonSummary',
+          'lat', 'lng', 'accuracyMeters', 'distanceMeters',
+          'deviceSignature', 'clientTimestampMs', 'serverOffsetMs', 'resolved',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.employeeId) &&
+        isValidId(data.employeeUid) &&
+        data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+        data.department is string && data.department.size() <= 100 &&
+        data.actionType in ['clock_in', 'clock_out', 'precheck', 'unauthorized_access', 'integrity_alert'] &&
+        data.severity in ['blocked', 'warning'] &&
+        data.riskScore is number && data.riskScore >= 0 && data.riskScore <= 100 &&
+        data.reasonCodes is string && data.reasonCodes.size() <= 200 &&
+        data.reasonSummary is string && data.reasonSummary.size() >= 1 && data.reasonSummary.size() <= 500 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.accuracyMeters is number && data.accuracyMeters >= 0 &&
+        data.distanceMeters is number && data.distanceMeters >= 0 &&
+        data.deviceSignature is string && data.deviceSignature.size() <= 128 &&
+        data.clientTimestampMs is number && data.clientTimestampMs >= 0 &&
+        data.serverOffsetMs is number &&
+        data.resolved is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.keys().hasAll([
+          'employeeId', 'employeeUid', 'employeeName', 'department',
+          'leaveType', 'startDate', 'endDate', 'effectiveDays', 'reason',
+          'doctorNoteImage', 'hasDoctorNote', 'status',
+          'deductLeaveQuota', 'waiveLateDeduction', 'deductSalary',
+          'hrNote', 'reviewedBy', 'reviewedByName', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'employeeId', 'employeeUid', 'employeeName', 'department',
+          'leaveType', 'startDate', 'endDate', 'effectiveDays', 'reason',
+          'doctorNoteImage', 'hasDoctorNote', 'status',
+          'deductLeaveQuota', 'waiveLateDeduction', 'deductSalary',
+          'hrNote', 'reviewedBy', 'reviewedByName', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.employeeId) &&
+        data.employeeUid is string && data.employeeUid.size() <= 128 &&
+        data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+        data.department is string && data.department.size() <= 100 &&
+        data.leaveType in ['sick', 'leave', 'permission', 'present_note'] &&
+        data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.endDate is string && data.endDate.size() == 10 && data.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.endDate >= data.startDate &&
+        data.effectiveDays is number && data.effectiveDays >= 0 && data.effectiveDays <= 366 &&
+        data.reason is string && data.reason.size() <= 500 &&
+        data.doctorNoteImage is string && data.doctorNoteImage.size() <= 250000 &&
+        data.hasDoctorNote is bool &&
+        (data.doctorNoteImage.size() > 0 || data.reason.size() >= 1) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.deductLeaveQuota is bool &&
+        data.waiveLateDeduction is bool &&
+        data.deductSalary is bool &&
+        data.hrNote is string && data.hrNote.size() <= 300 &&
+        data.reviewedBy is string && data.reviewedBy.size() <= 128 &&
+        data.reviewedByName is string && data.reviewedByName.size() <= 120 &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompanyHoliday(data) {
+      return data.keys().hasAll([
+          'date', 'title', 'holidayType', 'deductLeaveQuota',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'date', 'title', 'holidayType', 'deductLeaveQuota',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.holidayType in ['national_holiday', 'collective_leave'] &&
+        data.deductLeaveQuota == false &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Connection check document (startup health check only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Company Settings (/settings/company)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(settingId) &&
+        isSignedIn() &&
+        isValidCompanySettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(settingId) &&
+        isSignedIn() &&
+        isValidCompanySettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // User Profiles (/users/{userId}) - PII isolated
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().uid == request.auth.uid &&
+            incoming().email.lower() == request.auth.token.email.lower() && (
+              (
+                incoming().role == 'office' &&
+                incoming().bypassGeofence == false
+              ) ||
+              canOwnerSyncProfileFromEmployee(incoming())
+            )
+          )
+        );
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'role',
+                  'bypassGeofence',
+                  'employeeId',
+                  'department',
+                  'displayName',
+                  'updatedAt'
+                ]) &&
+                canOwnerSyncProfileFromEmployee(incoming())
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Employees Master Data (/employees/{employeeId})
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && isSignedIn() && (
+        existing().linkedUid == request.auth.uid ||
+        existing().email == request.auth.token.email ||
+        existing().email == request.auth.token.email.lower() ||
+        existing().email.lower() == request.auth.token.email.lower() ||
+        isManagement()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.linkedUid == request.auth.uid ||
+        resource.data.email == request.auth.token.email ||
+        resource.data.email == request.auth.token.email.lower() ||
+        resource.data.email.lower() == request.auth.token.email.lower() ||
+        isManagement()
+      );
+      allow create: if isValidId(employeeId) &&
+        isSignedIn() &&
+        isValidEmployee(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(employeeId) &&
+        isSignedIn() &&
+        isValidEmployee(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(employeeId) && isAdmin();
+    }
+
+    // Attendance Logs (/attendance/{attendanceId})
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId) && isSignedIn() && (
+        existing().employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow create: if isValidId(attendanceId) &&
+        isSignedIn() &&
+        isValidAttendanceRecord(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (
+            incoming().employeeUid == request.auth.uid &&
+            incoming().clockOutTime == '' &&
+            incoming().clockOutTimestampMs == 0 &&
+            !('hrRemark' in incoming()) &&
+            !('waiveLateDeduction' in incoming()) &&
+            passesEmployeeCreateGate(incoming()) &&
+            passesCreateAttendanceSettings(incoming())
+          ) || isAdmin()
+        );
+      allow update: if isValidId(attendanceId) &&
+        isSignedIn() &&
+        isValidAttendanceRecord(incoming()) &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().employeeUid == existing().employeeUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (
+            existing().employeeUid == request.auth.uid &&
+            existing().clockOutTime == '' &&
+            incoming().clockOutTimestampMs >= existing().clockInTimestampMs &&
+            passesUpdateAttendanceSettings(incoming(), existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'clockOutTime', 'clockOutTimestampMs', 'clockOutLat', 'clockOutLng',
+              'clockOutDistanceMeters', 'earlyLeaveMinutes', 'workDurationMinutes',
+              'overtimeMinutes', 'firewallStatus', 'firewallRiskScore', 'firewallSummary',
+              'deviceSignature', 'clockOutAddress', 'syncStatus', 'clientRecordedAtMs',
+              'syncedAtMs', 'updatedAt'
+            ])
+          ) || isAdmin()
+        );
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    // Payroll Records (/payroll/{payrollId})
+    match /payroll/{payrollId} {
+      allow get: if isValidId(payrollId) && isSignedIn() && (
+        existing().employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow create: if isValidId(payrollId) &&
+        isSignedIn() &&
+        isValidPayrollRecord(incoming()) &&
+        incoming().generatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(payrollId) &&
+        isSignedIn() &&
+        isValidPayrollRecord(incoming()) &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(payrollId) && isAdmin();
+    }
+
+    // Firewall Security Alerts (/security_alerts/{alertId})
+    match /security_alerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() && (
+        existing().employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow create: if isValidId(alertId) &&
+        isSignedIn() &&
+        isValidSecurityAlert(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().employeeUid == request.auth.uid &&
+            incoming().resolved == false &&
+            hasActiveEmployeeRecord(incoming().employeeId)
+          )
+        );
+      allow update: if isValidId(alertId) &&
+        isSignedIn() &&
+        isValidSecurityAlert(incoming()) &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().employeeUid == existing().employeeUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(alertId) && isAdmin();
+    }
+
+    // Leave & Sick Requests (/leave_requests/{requestId})
+    match /leave_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (
+        existing().employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.employeeUid == request.auth.uid ||
+        isManagement()
+      );
+      allow create: if isValidId(requestId) &&
+        isSignedIn() &&
+        isValidLeaveRequest(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().employeeUid == request.auth.uid &&
+            incoming().status == 'pending' &&
+            incoming().deductLeaveQuota == false &&
+            incoming().waiveLateDeduction == false &&
+            incoming().deductSalary == false &&
+            incoming().reviewedBy == '' &&
+            incoming().reviewedByName == '' &&
+            incoming().hrNote == '' &&
+            hasActiveEmployeeRecord(incoming().employeeId)
+          )
+        );
+      allow update: if isValidId(requestId) &&
+        isSignedIn() &&
+        isValidLeaveRequest(incoming()) &&
+        incoming().employeeId == existing().employeeId &&
+        incoming().employeeUid == existing().employeeUid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(requestId) && isSignedIn() && (
+        isAdmin() || (
+          existing().employeeUid == request.auth.uid &&
+          existing().status == 'pending'
+        )
+      );
+    }
+
+    // National Holidays & Collective Leave (/company_holidays/{holidayId})
+    match /company_holidays/{holidayId} {
+      allow get: if isValidId(holidayId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.deductLeaveQuota == false;
+      allow create: if isValidId(holidayId) &&
+        isSignedIn() &&
+        isValidCompanyHoliday(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(holidayId) &&
+        isSignedIn() &&
+        isValidCompanyHoliday(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(holidayId) && isAdmin();
+    }
+  }
+}
