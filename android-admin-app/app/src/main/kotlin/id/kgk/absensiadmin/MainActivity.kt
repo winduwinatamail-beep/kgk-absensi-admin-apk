@@ -2,18 +2,26 @@ package id.kgk.absensiadmin
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Message
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -22,6 +30,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +50,11 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private var authPopupDialog: Dialog? = null
+    private var authPopupWebView: WebView? = null
+
+    private val googleDomainRegex =
+        Regex("^([a-z0-9-]+\\.)*google\\.(com|co\\.[a-z]{2}|com\\.[a-z]{2}|[a-z]{2})$")
 
     private val notifPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -130,18 +146,7 @@ class MainActivity : AppCompatActivity() {
             requestIgnoreBatteryOptimizationDirect()
         }
 
-        binding.adminWebView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            setGeolocationEnabled(true)
-            cacheMode = WebSettings.LOAD_DEFAULT
-            mediaPlaybackRequiresUserGesture = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            allowFileAccess = false
-            allowContentAccess = false
-        }
-
+        configureSharedWebSettings(binding.adminWebView)
         binding.adminWebView.addJavascriptInterface(AdminJsBridge(this), "KGKAdminBridge")
 
         binding.adminWebView.webChromeClient = object : WebChromeClient() {
@@ -163,33 +168,32 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                openAuthPopupWindow(transport, resultMsg)
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                closeAuthPopupWindow()
+            }
         }
 
         binding.adminWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
-            ): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase() ?: return true
-                if (scheme == "https" || scheme == "http") {
-                    val allowedHost = Uri.parse(BuildConfig.ADMIN_WEB_URL).host
-                    return if (uri.host == allowedHost ||
-                        uri.host?.endsWith("google.com") == true ||
-                        uri.host?.endsWith("firebaseapp.com") == true ||
-                        uri.host?.endsWith("googleapis.com") == true
-                    ) {
-                        false
-                    } else {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        true
-                    }
-                }
-                return true
-            }
+            ): Boolean = handleUrlNavigation(request)
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 binding.swipeRefresh.isRefreshing = false
+                CookieManager.getInstance().flush()
                 updateStatusText()
             }
 
@@ -222,7 +226,13 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    override fun onPause() {
+        super.onPause()
+        CookieManager.getInstance().flush()
+    }
+
     override fun onDestroy() {
+        closeAuthPopupWindow()
         try {
             connectivityManager.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {
@@ -230,6 +240,221 @@ class MainActivity : AppCompatActivity() {
         }
         binding.adminWebView.destroy()
         super.onDestroy()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureSharedWebSettings(webView: WebView) {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            setGeolocationEnabled(true)
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            allowFileAccess = false
+            allowContentAccess = false
+
+            // Hilangkan penanda "; wv" agar login Google OAuth tidak menolak / salah redirect
+            val cleanedUa = userAgentString
+                .replace("; wv", "")
+                .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+                .trim()
+            if (cleanedUa.isNotEmpty()) {
+                userAgentString = cleanedUa
+            }
+        }
+    }
+
+    private fun openAuthPopupWindow(transport: WebView.WebViewTransport, resultMsg: Message) {
+        closeAuthPopupWindow()
+
+        val popupWebView = WebView(this)
+        configureSharedWebSettings(popupWebView)
+        // Jangan pasang KGKAdminBridge di popup agar aman (least privilege)
+        popupWebView.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView?) {
+                closeAuthPopupWindow()
+            }
+        }
+        popupWebView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean = handleUrlNavigation(request)
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                CookieManager.getInstance().flush()
+            }
+        }
+
+        val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.WHITE)
+        }
+
+        val dp12 = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, 12f, resources.displayMetrics
+        ).toInt()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp12, dp12 / 2, dp12, dp12 / 2)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val titleView = TextView(this).apply {
+            text = "Masuk dengan Akun Google"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        }
+
+        val closeBtn = Button(this).apply {
+            text = "Tutup"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { closeAuthPopupWindow() }
+        }
+
+        header.addView(titleView)
+        header.addView(closeBtn)
+        root.addView(header)
+        root.addView(
+            popupWebView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        dialog.setContentView(root)
+        dialog.setCancelable(true)
+        dialog.setOnDismissListener {
+            if (authPopupDialog === dialog) {
+                destroyAuthPopupWebViewOnly()
+                authPopupDialog = null
+            }
+        }
+
+        authPopupDialog = dialog
+        authPopupWebView = popupWebView
+        dialog.show()
+
+        transport.webView = popupWebView
+        resultMsg.sendToTarget()
+    }
+
+    private fun closeAuthPopupWindow() {
+        val dialog = authPopupDialog
+        authPopupDialog = null
+        destroyAuthPopupWebViewOnly()
+        if (dialog?.isShowing == true) {
+            dialog.dismiss()
+        }
+    }
+
+    private fun destroyAuthPopupWebViewOnly() {
+        val popup = authPopupWebView
+        authPopupWebView = null
+        if (popup != null) {
+            try {
+                popup.stopLoading()
+                (popup.parent as? ViewGroup)?.removeView(popup)
+                popup.destroy()
+            } catch (_: Exception) {
+                // Abaikan saat teardown
+            }
+        }
+    }
+
+    private fun handleUrlNavigation(request: WebResourceRequest?): Boolean {
+        if (request == null) return false
+        // Jangan lempar iframe internal (misal /__/auth/iframe Firebase) ke Chrome
+        if (!request.isForMainFrame) return false
+
+        val uri = request.url ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return true
+
+        if (scheme == "tel" || scheme == "mailto" || scheme == "sms" || scheme == "geo") {
+            openExternalUri(uri)
+            return true
+        }
+        if (scheme != "https" && scheme != "http") {
+            return true
+        }
+
+        val host = uri.host?.lowercase() ?: return false
+        val path = uri.path?.lowercase().orEmpty()
+        val isMapsLink = host == "maps.google.com" ||
+            host == "maps.app.goo.gl" ||
+            host == "goo.gl" ||
+            (isGoogleDomain(host) && path.startsWith("/maps"))
+        if (isMapsLink) {
+            openExternalUri(uri)
+            return true
+        }
+
+        return if (isAllowedInAppHost(host)) {
+            false
+        } else {
+            openExternalUri(uri)
+            true
+        }
+    }
+
+    private fun isDomainOrSubdomain(host: String, domain: String): Boolean =
+        host == domain || host.endsWith(".$domain")
+
+    private fun isGoogleDomain(host: String): Boolean =
+        googleDomainRegex.matches(host)
+
+    private fun isAllowedInAppHost(host: String): Boolean {
+        val allowedHost = Uri.parse(BuildConfig.ADMIN_WEB_URL).host?.lowercase().orEmpty()
+        val projectAuthHost = "${BuildConfig.FIREBASE_PROJECT_ID.lowercase()}.firebaseapp.com"
+        val projectWebHost = "${BuildConfig.FIREBASE_PROJECT_ID.lowercase()}.web.app"
+
+        if (allowedHost.isNotEmpty() && host == allowedHost) return true
+        if (host == projectAuthHost || host == projectWebHost) return true
+        if (isGoogleDomain(host)) return true
+
+        // Termasuk domain sinkronisasi sesi Google (accounts.youtube.com/SetSID), CDN, dan Firebase Auth
+        return isDomainOrSubdomain(host, "youtube.com") ||
+            isDomainOrSubdomain(host, "googleusercontent.com") ||
+            isDomainOrSubdomain(host, "gstatic.com") ||
+            isDomainOrSubdomain(host, "googleapis.com") ||
+            isDomainOrSubdomain(host, "firebaseapp.com") ||
+            isDomainOrSubdomain(host, "firebaseio.com") ||
+            isDomainOrSubdomain(host, "web.app")
+    }
+
+    private fun openExternalUri(uri: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Tidak ada aplikasi untuk membuka tautan ini.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {
